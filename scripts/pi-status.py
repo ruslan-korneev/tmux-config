@@ -6,6 +6,9 @@ server reads them for every pane and writes:
   window option @pi_title  - the window name, animated for the most urgent pi pane in that window
   pane option   @pi_pane_title - the same for that pane alone (shown in pane borders, prefix P)
   global option @pi_summary - counts across all sessions for status-left
+  static labels for the session list (prefix s / prefix A), written only on change:
+    pane @pi_eff (effective state, incl. done/crash) + @pi_pane_label, window @pi_win_label,
+    session @pi_session_summary
 
 State -> animation (most urgent first; a window shows its most urgent pane):
   needs   heartbeat  question/permission/action waits for you; beats faster after 5 and 15 min
@@ -141,7 +144,47 @@ def summary(states):
     return out + "#[default]" if out else ""
 
 
-FIELDS = ["pane_id", "window_id", "window_name", "pane_title", "pane_active", "window_active",
+LABEL = {"needs": ("♥", "needs you", "#ffb86c"), "error": ("✗", "error", "#f7768e"), "done": ("✓", "done", "#7dcfff"),
+         "tool": ("~", "tools", "#9ad1ff"), "think": ("~", "thinking", "#9ad1ff"),
+         "agents": ("~", "subagents", "#9ad1ff"), "wait": ("~", "waiting", "#9ad1ff")}
+
+
+def label(state):
+    glyph, word, colour = LABEL[state]
+    return f"#[fg={colour}]{glyph} {word}#[default]"
+
+
+def labels(panes, shown):
+    """{(scope flag, target, option): value} for every live target; "" = unset."""
+    out, wins, sess = {}, {}, {}
+    for p in panes:
+        st = shown[p["pane"]][0][0] if p["pane"] in shown else None
+        out[("-p", p["pane"], "@pi_eff")] = st or ""
+        out[("-p", p["pane"], "@pi_pane_label")] = label(st) if st else ""
+        best = wins.get(p["window"])
+        wins[p["window"]] = st if st and (best is None or PRIORITY[st] < PRIORITY[best]) else best
+        sess.setdefault(p["session"], []).append(st)
+    for w, st in wins.items():
+        out[("-w", w, "@pi_win_label")] = label(st) if st else ""
+    for sid, sts in sess.items():
+        out[("", sid, "@pi_session_summary")] = summary([x for x in sts if x])
+    return out
+
+
+def diff_cmds(old, new):
+    """tmux commands turning `old` labels into `new`; targets gone since `old` are dropped, not unset."""
+    cmds = []
+    for (scope, target, opt), val in new.items():
+        if old is not None and old.get((scope, target, opt), "") == val:
+            continue
+        if val:
+            cmds.append(["set", *([scope] if scope else []), "-t", target, opt, val])
+        else:
+            cmds.append(["set", (scope or "-") + "u", "-t", target, opt])
+    return cmds
+
+
+FIELDS = ["session_id", "pane_id", "window_id", "window_name", "pane_title", "pane_active", "window_active",
           "session_attached", "pane_current_command", "@pi_state", "@pi_since", "@pi_done"]
 
 
@@ -156,7 +199,8 @@ def read_panes():
         if len(v) != len(FIELDS):
             continue  # a name with a tab in it; skip that pane rather than misread it
         num = lambda s: int(s) if s.isdigit() else 0
-        panes.append({"pane": v[0], "window": v[1], "wname": v[2], "ptitle": v[3][:30],
+        sid, v = v[0], v[1:]
+        panes.append({"session": sid, "pane": v[0], "window": v[1], "wname": v[2], "ptitle": v[3][:30],
                       "visible": v[4] == "1" and v[5] == "1" and v[6] not in ("", "0"),
                       "cmd": v[7], "state": v[8], "since": num(v[9]), "done": num(v[10])})
     return panes
@@ -187,7 +231,7 @@ def main():
     if lock is None:
         return 0
     titled_windows, titled_panes, last_summary = set(), set(), None
-    shown, last_read = {}, 0.0
+    shown, last_read, written, live = {}, 0.0, None, set()
     start = time.time()
     while True:
         now = time.time()
@@ -201,7 +245,10 @@ def main():
                 cmds += clean
                 if eff:
                     shown[p["pane"]] = (eff, p)
-            tmux_batch(cmds)
+            new = labels(panes, shown)
+            # A failed command aborts the rest of tmux's command list, so after a failure rewrite everything.
+            written = new if tmux_batch(cmds + diff_cmds(written, new)) else None
+            live = {p["pane"] for p in panes} | {p["window"] for p in panes}
         t = now - start
         cmds, windows, panes_now = [], {}, set()
         for pane, ((state, since), p) in shown.items():
@@ -213,13 +260,14 @@ def main():
                 windows[p["window"]] = (state, age, p["wname"])
         for wid, (state, age, name) in windows.items():
             cmds.append(["set", "-w", "-t", wid, "@pi_title", render(state, name, t, age, wid)])
-        cmds += [["set", "-wu", "-t", w, "@pi_title"] for w in titled_windows - windows.keys()]
-        cmds += [["set", "-pu", "-t", p, "@pi_pane_title"] for p in titled_panes - panes_now]
+        # Unset only targets still alive: one dead target would abort the whole command list.
+        cmds += [["set", "-wu", "-t", w, "@pi_title"] for w in (titled_windows - windows.keys()) & live]
+        cmds += [["set", "-pu", "-t", p, "@pi_pane_title"] for p in (titled_panes - panes_now) & live]
         s = summary([st for (st, _), _ in shown.values()])
         if s != last_summary:
             cmds.append(["set", "-g", "@pi_summary", s])
             last_summary = s
-        tmux_batch(cmds)  # a pane/window closed meanwhile only fails its own command
+        tmux_batch(cmds)
         titled_windows, titled_panes = set(windows), panes_now
         time.sleep(1 / FPS if shown else IDLE_TICK)
 
@@ -241,6 +289,17 @@ def self_test():
     assert len(effective({**base, "state": "think", "cmd": "zsh", "visible": True}, 1000)[1]) == 3
     assert summary(["needs", "think", "tool", "done"]) == " #[fg=#ffb86c]♥1 #[fg=#7dcfff]✓1 #[fg=#9ad1ff]~2#[default]"
     assert summary([]) == ""
+    a = {**base, "session": "$1", "window": "@1", "pane": "%1"}
+    b = {**base, "session": "$1", "window": "@1", "pane": "%2"}
+    lab = labels([a, b], {"%1": (("think", 0), a), "%2": (("needs", 0), b)})
+    assert lab[("-w", "@1", "@pi_win_label")] == label("needs")  # window takes its most urgent pane
+    assert lab[("-p", "%1", "@pi_eff")] == "think" and lab[("", "$1", "@pi_session_summary")].startswith(" #[fg=#ffb86c]♥1")
+    assert diff_cmds(lab, lab) == []
+    idle = labels([a, b], {})
+    assert ["set", "-pu", "-t", "%2", "@pi_eff"] in diff_cmds(lab, idle)
+    assert ["set", "-t", "$1", "@pi_session_summary", lab[("", "$1", "@pi_session_summary")]] in diff_cmds(idle, lab)
+    assert ["set", "-u", "-t", "$1", "@pi_session_summary"] in diff_cmds(lab, idle)
+    assert diff_cmds(lab, labels([a], {})) == diff_cmds(lab, {k: v for k, v in idle.items() if "%2" not in k})  # gone: dropped
     print("ok")
     return 0
 
