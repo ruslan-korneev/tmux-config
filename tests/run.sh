@@ -6,8 +6,8 @@
 #   bash tests/run.sh tests/test_baseline.sh  # shellcheck + only the given test files
 #   CRT_SKIP_SHELLCHECK=1 bash tests/run.sh t.sh  # tests only (used by test_baseline's self-test)
 #
-# Shellcheck covers every bash script under scripts/ and tests/; zsh scripts (shebang names zsh,
-# e.g. scripts/tmux-battery.sh) are skipped. Each test runs with CRT_RUN_TAG=r<pid>, so its servers are
+# Shellcheck covers every bash script under scripts/ and tests/; any other shebang (zsh, python,
+# e.g. scripts/tmux-battery.sh, scripts/pi-status.py) is skipped. Each test runs with CRT_RUN_TAG=r<pid>, so its servers are
 # crtest-r<pid>-* / crtest-outer-r<pid>-*; after the tests any such server still alive is killed and reported as a leak.
 # The default tmux server is only read (`tmux ls` before/after) and must list the same sessions.
 # Prerequisites: tmux, shellcheck, perl; plugins in ~/.config/tmux/plugins (tests/lib.sh).
@@ -32,8 +32,8 @@ if [[ "${CRT_SKIP_SHELLCHECK:-0}" != 1 ]]; then
   echo "==> shellcheck"
   for f in "$REPO"/scripts/* "$REPO"/tests/*.sh; do
     [[ -f "$f" ]] || continue
-    if head -n 1 "$f" | grep 'zsh' >/dev/null; then
-      echo "skip (zsh): ${f#"$REPO"/}"
+    if ! head -n 1 "$f" | grep 'bash' >/dev/null; then
+      echo "skip (not bash): ${f#"$REPO"/}"
       continue
     fi
     sc_files+=("$f")
