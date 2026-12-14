@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Status-line segment: laptop battery + charge of each connected AirPods bud.
+# Status-line segment: laptop battery + charge of each connected AirPods bud and its case.
 # Platform: macOS only (pmset, system_profiler).
 #
 # Usage:
@@ -29,15 +29,20 @@ if is_pct "$pct"; then
 fi
 
 # AirPods: only devices listed under "Connected:" that report per-bud levels.
+# Case level is reported only while a bud sits in the case; otherwise absent and C is hidden.
 buds=$({ system_profiler SPBluetoothDataType 2>/dev/null || true; } | awk '
+  BEGIN { l = r = c = "-" }  # placeholder keeps fields aligned for read when a level is absent
   /^ *Not Connected:/ { on = 0 } /^ *Connected:/ { on = 1 }
   on && /Left Battery Level:/  { gsub(/%/, "", $NF); l = $NF }
   on && /Right Battery Level:/ { gsub(/%/, "", $NF); r = $NF }
-  END { print l, r }')
-read -r left right <<< "$buds"
+  on && /Case Battery Level:/  { gsub(/%/, "", $NF); c = $NF }
+  END { print l, r, c }')
+read -r left right case_pct <<< "$buds"
 is_pct "$left" || left=""
 is_pct "$right" || right=""
+is_pct "$case_pct" || case_pct=""
 if [[ -n $left ]];  then out+=" #[fg=$DIM]L#[fg=$(color_for $left)]${left}%"; fi
 if [[ -n $right ]]; then out+=" #[fg=$DIM]R#[fg=$(color_for $right)]${right}%"; fi
+if [[ -n $case_pct ]]; then out+=" #[fg=$DIM]C#[fg=$(color_for $case_pct)]${case_pct}%"; fi
 
 print -rn -- "$out"
