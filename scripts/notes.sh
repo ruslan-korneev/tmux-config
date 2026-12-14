@@ -15,6 +15,8 @@ ensure_window() { # name, command
 ensure_window todo "nvim +ObsiTodoToday"
 ensure_window daily "nvim +ObsiDaily"
 tmux select-window -t notes:todo
+# The popup must close when notes dies, not hop to another session (global detach-on-destroy is off).
+tmux set-option -t notes detach-on-destroy on
 
 # Called from the popup with TMUX unset: attach a nested client to "notes".
 if [ -n "$TMUX" ]; then
