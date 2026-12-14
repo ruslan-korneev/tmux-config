@@ -19,6 +19,10 @@ State -> animation (most urgent first; a window shows its most urgent pane):
   agents  wave       subagents/workflows running
   wait    dots       compaction, background jobs
 
+Sound: when a pane turns to "needs" while you are not looking at it, one soft sound plays
+(afplay; at most one per BELL_COOLDOWN seconds, none for questions already pending at start).
+Tune without editing: tmux set -g @pi_bell_volume 0.1  (0 = off), tmux set -g @pi_bell_sound <file>.
+
 Usage:
   ~/.config/tmux/scripts/pi-status.py               # started by tmux.conf (run-shell -b); one per server
   ~/.config/tmux/scripts/pi-status.py --self-test   # pure render/aggregation checks, no tmux
@@ -37,6 +41,9 @@ FPS = 10
 IDLE_TICK = 1.0  # seconds between polls while nothing animates
 READ_EVERY = 0.5  # seconds between pane reads while animating
 DONE_TTL = 15 * 60
+BELL_COOLDOWN = 60
+BELL_SOUND = "/System/Library/Sounds/Tink.aiff"
+BELL_VOLUME = "0.25"  # afplay -v: 1 = full; Alacritty's own bell (Funk, full volume) is not used
 SHELLS = {"zsh", "bash", "fish", "sh", "-zsh", "-bash", "login"}
 
 # Lower = more urgent. A window shows its most urgent pane.
@@ -206,6 +213,18 @@ def read_panes():
     return panes
 
 
+def new_asks(prev, needs):
+    """Panes that just turned to needs and are not on screen. `needs`: {pane: visible}."""
+    return {p for p, visible in needs.items() if p not in prev and not visible}
+
+
+def ring():
+    opt = lambda name: subprocess.run(["tmux", "show", "-gv", name], capture_output=True, text=True).stdout.strip()
+    volume, sound = opt("@pi_bell_volume") or BELL_VOLUME, opt("@pi_bell_sound") or BELL_SOUND
+    if volume.replace(".", "", 1).isdigit() and float(volume) > 0:
+        subprocess.Popen(["afplay", "-v", volume, sound], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def tmux_batch(cmds):
     if not cmds:
         return True
@@ -232,6 +251,7 @@ def main():
         return 0
     titled_windows, titled_panes, last_summary = set(), set(), None
     shown, last_read, written, live = {}, 0.0, None, set()
+    asking, last_bell = None, 0.0  # asking: panes in "needs" at the last read; None before the first read
     start = time.time()
     while True:
         now = time.time()
@@ -245,6 +265,11 @@ def main():
                 cmds += clean
                 if eff:
                     shown[p["pane"]] = (eff, p)
+            needs = {p["pane"]: p["visible"] for (st, _), p in shown.values() if st == "needs"}
+            if asking is not None and new_asks(asking, needs) and now - last_bell >= BELL_COOLDOWN:
+                ring()
+                last_bell = now
+            asking = set(needs)
             new = labels(panes, shown)
             # A failed command aborts the rest of tmux's command list, so after a failure rewrite everything.
             written = new if tmux_batch(cmds + diff_cmds(written, new)) else None
@@ -300,6 +325,7 @@ def self_test():
     assert ["set", "-t", "$1", "@pi_session_summary", lab[("", "$1", "@pi_session_summary")]] in diff_cmds(idle, lab)
     assert ["set", "-u", "-t", "$1", "@pi_session_summary"] in diff_cmds(lab, idle)
     assert diff_cmds(lab, labels([a], {})) == diff_cmds(lab, {k: v for k, v in idle.items() if "%2" not in k})  # gone: dropped
+    assert new_asks({"%1"}, {"%1": False, "%2": False, "%3": True}) == {"%2"}  # old ask and on-screen pane: no sound
     print("ok")
     return 0
 
