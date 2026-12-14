@@ -25,7 +25,7 @@ assert_eq "prefix r reloads tmux.conf with a message" \
   "$(crt_tmux list-keys -T prefix r)"
 # `choose-session` is stored by tmux as its alias `choose-tree -s`.
 assert_eq "prefix s is choose-session" \
-  "bind-key -T prefix s choose-tree -s" \
+  'bind-key -T prefix s choose-tree -s -F "#{E:@pi_tree_format}"' \
   "$(crt_tmux list-keys -T prefix s)"
 assert_eq "prefix S renames the session" \
   'bind-key -T prefix S command-prompt "rename-session %%"' \
