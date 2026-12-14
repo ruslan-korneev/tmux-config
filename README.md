@@ -31,7 +31,7 @@ After a crash, reboot or `kill-server`, bring back the sessions, windows and the
 - **Autosave**: `scripts/crash-autosave.sh` (started by `tmux-persistency.conf`, one loop per server) saves
   every `@crash-autosave-interval` seconds through tmux-resurrect. The post-save hook
   (`crash-save-post.sh`) also writes `<snapshot>.pi`, a map of panes to pi sessions, and keeps the 50 newest snapshots.
-- **Status age**: the status-right shows `saved N min ago` (`crash-age.sh`); red when older than 10 min or `not saved`.
+- **Status age**: the status-right shows `✓` while the last save is ≤ 10 min old (`crash-age.sh`); red `✗ Nm` when older, red `✗` when never saved.
 - **Crash detection**: closing the last session writes `clean-exit` to the resurrect dir. A server that
   starts without it (crash, reboot, external `kill-server`) counts as an unplanned exit.
 - **Restore screen**: after an unplanned exit, the first client that attaches gets a popup with the

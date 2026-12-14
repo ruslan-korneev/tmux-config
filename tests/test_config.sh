@@ -156,7 +156,7 @@ key C-e C-s
 crt_wait_for "prefix C-s saves" '[[ -n "$(opt @crash-saved-at)" ]]' 50 || true
 assert_eq "prefix C-s: a save runs at once (@crash-saved-at stamped)" "yes" \
   "$([[ "$(opt @crash-saved-at)" =~ ^[0-9]+$ ]] && echo yes || echo no)"
-assert_eq "prefix C-s: crash-age.sh prints 'saved 0 min ago'" "saved 0 min ago" \
+assert_eq "prefix C-s: crash-age.sh prints '✓'" "✓" \
   "$(as_server "$CRT_ROOT/scripts/crash-age.sh" 2>&1)"
 
 key C-e C-r
